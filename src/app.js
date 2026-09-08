@@ -575,6 +575,58 @@ document.getElementById("btnBrowseFile").addEventListener("click", async () => {
   }
 });
 
+// ---------- Шаблон «Ярлык на рабочем столе» ----------
+// Готовый самодостаточный PowerShell-сниппет: использует $LDIR (абсолютный путь
+// к папке лаунчера), поэтому работает и с флешки, и из сети (\\server\share\...),
+// и с сетевого диска — без внешних файлов. Нужно лишь заполнить 3 переменные.
+function iconFileNameForTemplate(val) {
+  if (!val) return "icon.ico";
+  const file = String(val).split(/[\\/]/).pop();
+  return file && file.includes(".") ? file : "icon.ico";
+}
+
+function shortcutTemplate(name, icon) {
+  return `$target = "<путь к файлу, папке или URL>"
+$shortcutName = "${name}"
+$iconName = "${icon}"
+
+$scriptDir = $LDIR
+$desktop = [Environment]::GetFolderPath("Desktop")
+$scPath = Join-Path $desktop "$shortcutName.lnk"
+$iconSource = Join-Path (Join-Path $scriptDir "icons") $iconName
+$iconDestDir = Join-Path $env:USERPROFILE "Pictures\\icons"
+$iconDest = Join-Path $iconDestDir $iconName
+# Только -LiteralPath: обычный Test-Path и Copy-Item считают [ ] шаблоном,
+# и путь с папкой вида «Общая [2026]» не находится, хотя файл существует.
+if (Test-Path -LiteralPath $iconSource) {
+    if (-not (Test-Path -LiteralPath $iconDestDir)) { New-Item -ItemType Directory -Path $iconDestDir -Force | Out-Null }
+    Copy-Item -LiteralPath $iconSource -Destination $iconDest -Force
+} else {
+    Write-Host "Иконка не найдена: $iconSource — ярлык будет без иконки." -ForegroundColor Yellow
+    Write-Host "Проверьте имя файла в папке icons; если лаунчер запущен от админа, сетевой диск может быть недоступен." -ForegroundColor DarkGray
+}
+$ws = New-Object -ComObject WScript.Shell
+$sc = $ws.CreateShortcut($scPath)
+$sc.TargetPath = $target
+if ($target -notmatch "^[a-z]+://") { $sc.WorkingDirectory = Split-Path $target -Parent }
+if (Test-Path -LiteralPath $iconDest) { $sc.IconLocation = "$iconDest,0" }
+$sc.Save()
+Write-Host "Ярлык создан: $scPath" -ForegroundColor Green`;
+}
+
+document.getElementById("btnShortcutTemplate").addEventListener("click", () => {
+  const textarea = document.getElementById("btnCommandInput");
+  const name = (document.getElementById("btnNameInput").value || "Мой ярлык").replace(/"/g, '`"');
+  const icon = iconFileNameForTemplate(document.getElementById("btnIconInput").value);
+  const tpl = shortcutTemplate(name, icon);
+  textarea.value = textarea.value.trim() ? textarea.value.trim() + "\n" + tpl : tpl;
+  // Шаблон — это PowerShell, и админ для ярлыка на своём рабочем столе не нужен
+  // (при запуске от админа ярлык попал бы на рабочий стол админа).
+  document.getElementById("btnPowershellInput").checked = true;
+  document.getElementById("btnAdminInput").checked = false;
+  textarea.focus();
+});
+
 document.getElementById("buttonSubmit").addEventListener("click", async () => {
   const name = document.getElementById("btnNameInput").value.trim();
   const command = document.getElementById("btnCommandInput").value.trim();
@@ -886,5 +938,17 @@ document.addEventListener("click", (e) => {
 }, true);
 
 // ---------- Инициализация ----------
+async function initVersionLabel() {
+  const el = document.getElementById("versionLabel");
+  try {
+    const v = await window.__TAURI__.app.getVersion();
+    const parts = String(v).split(".");
+    el.textContent = `Версия ${parts[0]}.${parts[1]}`;
+  } catch {
+    el.textContent = "";
+  }
+}
+
 updateLockUI();
+initVersionLabel();
 loadConfig();

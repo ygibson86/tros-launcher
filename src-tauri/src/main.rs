@@ -171,6 +171,13 @@ fn hash_password(pw: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+fn get_exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn gen_temp_name(ext: &str) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -187,23 +194,54 @@ fn gen_temp_name(ext: &str) -> String {
 /// (`chcp 65001`) — без этого cmd.exe читает .bat-файл в системной кодировке
 /// (обычно CP866), и любая кириллица в путях/командах превращается в
 /// "кракозябры", из-за чего команды вроде `start "" "путь"` не находят файл.
-fn build_script_content(raw_command: &str, console: bool, powershell: bool) -> String {
+///
+/// Скрипт временно пишется в %TEMP%, а при запуске с правами администратора
+/// cmd/powershell и вовсе стартует из System32. Чтобы относительные пути
+/// пользователя (например `.\Scripts\printers.bat`) резолвились от папки
+/// лаунчера, первым делом переходим в директорию exe-файла.
+///
+/// Для CMD используем `pushd` вместо `cd /d`: если лаунчер лежит на сетевом
+/// диске (UNC-путь вида \\server\share\...), `cd /d` не сработает — cmd не
+/// поддерживает UNC как текущую директорию, а `pushd` временно мапит букву
+/// диска и переходит в неё. `popd` в конце убирает временный маппинг.
+///
+/// В переменную `LDIR` кладётся абсолютный путь к папке лаунчера, чтобы в
+/// командах можно было писать `%LDIR%\Scripts\printers.bat` — это работает
+/// независимо от текущей директории, типа диска и прав.
+fn build_script_content(
+    raw_command: &str,
+    console: bool,
+    powershell: bool,
+    workdir: &str,
+) -> String {
+    // Экранирование пути для .bat: `%` -> `%%` (иначе cmd раскроет `%...%`
+    // как переменную), кавычки дублируются внутри уже закавыченного значения.
+    let bat_dir = workdir.replace('%', "%%").replace('"', "\"\"");
+    let ps_dir = workdir.replace('\'', "''");
+
     if powershell {
+        let header = format!(
+            "Set-Location -LiteralPath '{}'\r\nif (-not $?) {{ Write-Host \"Не удалось открыть папку лаунчера\" -ForegroundColor Red; exit 1 }}\r\n$LDIR = '{}'\r\n",
+            ps_dir, ps_dir
+        );
         if console {
             format!(
-                "{}\r\nWrite-Host \"\"\r\nRead-Host \"Нажмите Enter для выхода\"\r\n",
-                raw_command
+                "{}\r\n{}\r\nWrite-Host \"\"\r\nRead-Host \"Нажмите Enter для выхода\"\r\n",
+                header, raw_command
             )
         } else {
-            format!("{}\r\n", raw_command)
+            format!("{}\r\n{}\r\n", header, raw_command)
         }
     } else if console {
         format!(
-            "@echo off\r\nchcp 65001 >nul\r\n{}\r\necho.\r\npause\r\n",
-            raw_command
+            "@echo off\r\nchcp 65001 >nul\r\nset \"LDIR={}\"\r\npushd \"{}\" >nul 2>&1 || (echo Не удалось открыть папку лаунчера: \"{}\" & pause & exit /b 1)\r\n\r\n{}\r\npopd\r\necho.\r\npause\r\n",
+            bat_dir, bat_dir, bat_dir, raw_command
         )
     } else {
-        format!("@echo off\r\nchcp 65001 >nul\r\n{}\r\n", raw_command)
+        format!(
+            "@echo off\r\nchcp 65001 >nul\r\nset \"LDIR={}\"\r\npushd \"{}\" >nul 2>&1 || exit /b 1\r\n\r\n{}\r\npopd\r\n",
+            bat_dir, bat_dir, raw_command
+        )
     }
 }
 
@@ -325,12 +363,20 @@ mod winadmin {
     }
 
     /// Запускает `file` с параметрами `params` через глагол "runas" (запрос UAC).
+    /// `dir` — рабочая директория нового процесса (путь к папке лаунчера),
+    /// чтобы cmd/powershell стартовали уже в ней, а не в System32.
     /// Возвращает HANDLE процесса (для последующего ожидания завершения) либо
     /// строку ошибки, если пользователь отклонил запрос или запуск не удался.
-    pub fn run_elevated(file: &str, params: &str, show_console: bool) -> Result<HANDLE, String> {
+    pub fn run_elevated(
+        file: &str,
+        params: &str,
+        show_console: bool,
+        dir: &str,
+    ) -> Result<HANDLE, String> {
         let file_w = wide(file);
         let params_w = wide(params);
         let verb_w = wide("runas");
+        let dir_w = wide(dir);
 
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -339,7 +385,11 @@ mod winadmin {
             lpVerb: verb_w.as_ptr(),
             lpFile: file_w.as_ptr(),
             lpParameters: params_w.as_ptr(),
-            lpDirectory: std::ptr::null(),
+            lpDirectory: if dir.is_empty() {
+                std::ptr::null()
+            } else {
+                dir_w.as_ptr()
+            },
             nShow: if show_console { SW_SHOWNORMAL } else { SW_HIDE } as i32,
             hInstApp: 0,
             lpIDList: std::ptr::null_mut(),
@@ -650,9 +700,11 @@ fn launch_program(
 
     #[cfg(windows)]
     {
+        let exe_dir = get_exe_dir();
+        let exe_dir_str = exe_dir.to_string_lossy().to_string();
         let ext = if powershell { "ps1" } else { "bat" };
         let tmp_path = std::env::temp_dir().join(gen_temp_name(ext));
-        let content = build_script_content(&command, console, powershell);
+        let content = build_script_content(&command, console, powershell, &exe_dir_str);
         write_script_file(&tmp_path, &content, powershell)?;
 
         let tmp_path_str = tmp_path.to_string_lossy().to_string();
@@ -679,7 +731,7 @@ fn launch_program(
                 ("cmd.exe".to_string(), format!("/c \"{}\"", tmp_path_str))
             };
 
-            let handle = winadmin::run_elevated(&file, &params, console)?;
+            let handle = winadmin::run_elevated(&file, &params, console, &exe_dir_str)?;
             spawn_focus_thread(before_windows);
 
             std::thread::spawn(move || {
@@ -699,6 +751,9 @@ fn launch_program(
 
             let flag = if console { CREATE_NEW_CONSOLE } else { CREATE_NO_WINDOW };
             cmd.creation_flags(flag);
+            // Задаём рабочую директорию на уровне процесса — cmd/powershell
+            // стартуют сразу в папке лаунчера, даже без pushd внутри скрипта.
+            cmd.current_dir(&exe_dir);
 
             let child = cmd
                 .spawn()
@@ -756,7 +811,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::translit_to_latin;
+    use super::{build_script_content, translit_to_latin};
 
     #[test]
     fn translit_russian_names() {
@@ -773,5 +828,35 @@ mod tests {
         assert_eq!(translit_to_latin("Вася Пупкин"), "vasya-pupkin");
         assert_eq!(translit_to_latin(""), "icon");
         assert_eq!(translit_to_latin("   "), "icon");
+    }
+
+    #[test]
+    fn script_cmd_contains_ldir_pushd_popd() {
+        let s = build_script_content("echo hi", true, false, r"C:\Apps\My Launcher");
+        assert!(s.contains(r#"set "LDIR=C:\Apps\My Launcher""#), "{}", s);
+        assert!(s.contains(r#"pushd "C:\Apps\My Launcher""#), "{}", s);
+        assert!(s.contains("\r\npopd\r\n"), "{}", s);
+        assert!(s.contains("pause"), "{}", s);
+    }
+
+    #[test]
+    fn script_cmd_escapes_percent_in_path() {
+        let s = build_script_content("echo hi", false, false, r"C:\100%Folder");
+        assert!(s.contains(r#"set "LDIR=C:\100%%Folder""#), "{}", s);
+        assert!(s.contains(r#"pushd "C:\100%%Folder""#), "{}", s);
+    }
+
+    #[test]
+    fn script_cmd_handles_unc_path() {
+        let s = build_script_content("echo hi", false, false, r"\\server\share\launcher");
+        assert!(s.contains(r#"pushd "\\server\share\launcher""#), "{}", s);
+        assert!(!s.contains("cd /d"), "{}", s);
+    }
+
+    #[test]
+    fn script_ps1_contains_ldir_and_set_location() {
+        let s = build_script_content("Write-Host hi", false, true, r"C:\Apps\My Launcher");
+        assert!(s.contains("Set-Location -LiteralPath 'C:\\Apps\\My Launcher'"), "{}", s);
+        assert!(s.contains("$LDIR = 'C:\\Apps\\My Launcher'"), "{}", s);
     }
 }

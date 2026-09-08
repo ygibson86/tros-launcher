@@ -50,6 +50,7 @@
           </svg>
           <span id="themeLabel">Тема</span>
         </button>
+        <div class="version-label" id="versionLabel"></div>
       </div>
     </aside>
 
@@ -121,7 +122,10 @@
 
       <div class="command-actions">
         <button type="button" class="btn-secondary" id="btnBrowseFile">📁 Обзор…</button>
-        <span class="hint-text">вставит путь к выбранному файлу в поле команды</span>
+        <button type="button" class="btn-secondary" id="btnShortcutTemplate">🖱️ Ярлык на рабочем столе…</button>
+      </div>
+      <div class="command-actions">
+        <span class="hint-text">«Обзор» вставит путь к файлу, «Ярлык» — готовый PowerShell-шаблон (заполните путь, имя и иконку).</span>
       </div>
 
       <div class="checkbox-group">

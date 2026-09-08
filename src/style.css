@@ -296,6 +296,16 @@ html[data-theme="light"] .sidebar .add-group-btn:hover {
 
 .icon-btn:hover { border-color: var(--accent); color: var(--text); }
 
+.version-label {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-dim);
+  opacity: 0.75;
+  text-align: center;
+  user-select: none;
+}
+
 .icon-btn.unlocked {
   color: var(--warn);
   border-color: rgba(240,168,76,0.4);
