@@ -44,18 +44,47 @@ function uid(prefix) {
   return prefix + "_" + rnd;
 }
 
-function showToast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 2200);
+let _toastTimer = null;
+function hideToast() {
+  clearTimeout(_toastTimer);
+  document.getElementById("toast").classList.remove("show");
 }
+function showToast(msg, type = "info", action = null) {
+  const t = document.getElementById("toast");
+  t.innerHTML = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  t.appendChild(span);
+  if (action && action.label && typeof action.onClick === "function") {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-action";
+    b.textContent = action.label;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      hideToast();
+      action.onClick();
+    });
+    t.appendChild(b);
+  }
+  t.classList.remove("success", "error");
+  if (type === "success" || type === "error") t.classList.add(type);
+  t.classList.add("show");
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => t.classList.remove("show"), action ? 6000 : 2400);
+}
+
+const FORM_MODALS = new Set(["buttonModal", "groupModal", "settingsModal", "changePasswordModal"]);
 
 function openModal(id) {
   document.getElementById(id).classList.add("open");
 }
 function closeModal(id) {
   document.getElementById(id).classList.remove("open");
+  if (id === "buttonModal") {
+    const picker = document.getElementById("emojiPicker");
+    if (picker) picker.classList.remove("open");
+  }
 }
 
 document.querySelectorAll("[data-close]").forEach((el) => {
@@ -64,19 +93,31 @@ document.querySelectorAll("[data-close]").forEach((el) => {
 
 document.querySelectorAll(".modal-overlay").forEach((overlay) => {
   overlay.addEventListener("mousedown", (e) => {
-    if (e.target === overlay) closeModal(overlay.id);
+    if (e.target !== overlay) return;
+    if (overlay.id === "confirmModal") {
+      document.getElementById("confirmCancel").click();
+      return;
+    }
+    // Формы не закрываем кликом мимо — чтобы не потерять введённое
+    if (FORM_MODALS.has(overlay.id)) return;
+    closeModal(overlay.id);
   });
 });
 
 // ---------- Кастомный confirm ----------
 let confirmResolve = null;
 
-function showConfirm(title, message) {
+function showConfirm(title, message, opts = {}) {
   return new Promise((resolve) => {
     document.getElementById("confirmTitle").textContent = title;
     document.getElementById("confirmMessage").textContent = message;
+    const okBtn = document.getElementById("confirmOk");
+    const cancelBtn = document.getElementById("confirmCancel");
+    okBtn.textContent = opts.okText || "Да";
+    okBtn.classList.toggle("btn-danger", !!opts.danger);
     confirmResolve = resolve;
     openModal("confirmModal");
+    (opts.danger ? cancelBtn : okBtn).focus();
   });
 }
 
@@ -167,6 +208,7 @@ function renderGroupList() {
     item.innerHTML = `
       <span class="dot"></span>
       <span class="group-name">${escapeHtml(g.name)}</span>
+      <span class="group-count">${g.buttons.length}</span>
       <span class="group-toolbar">
         <button class="mini-btn" data-action="up" title="Переместить вверх" ${idx === 0 ? "disabled" : ""}>▲</button>
         <button class="mini-btn" data-action="down" title="Переместить вниз" ${idx === groups.length - 1 ? "disabled" : ""}>▼</button>
@@ -192,6 +234,7 @@ function renderGroupList() {
     });
 
     item.dataset.groupId = g.id;
+    item.title = g.name;
     item.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || !state.editing || e.target.closest("button")) return;
       startDrag("group", g.id, null, e.clientX, e.clientY, item, groupGhostHtml(g));
@@ -223,20 +266,28 @@ function renderMain() {
   }
 
   const group = activeGroup();
-  document.getElementById("groupTitle").textContent = group ? group.name : "Нет групп";
+  const groupTitleEl = document.getElementById("groupTitle");
+  groupTitleEl.textContent = group ? group.name : "Нет групп";
+  groupTitleEl.title = group ? group.name : "";
+  const groupCount = document.getElementById("groupCount");
+  if (groupCount) groupCount.textContent = group ? `· ${group.buttons.length}` : "";
   const grid = document.getElementById("buttonGrid");
   const empty = document.getElementById("emptyState");
   grid.innerHTML = "";
 
   if (!group) {
     empty.style.display = "block";
-    empty.textContent = "Создайте первую группу.";
+    empty.textContent = state.editing
+      ? "Создайте первую группу — нажмите «+ Группа» слева."
+      : "Групп пока нет. Нажмите «Заблокировано» внизу слева, чтобы войти в режим редактирования.";
     return;
   }
 
   if (group.buttons.length === 0) {
     empty.style.display = "block";
-    empty.textContent = "В этой группе пока нет кнопок.";
+    empty.textContent = state.editing
+      ? "В этой группе пока нет кнопок — нажмите «+ Кнопка»."
+      : "В этой группе пока нет кнопок. Нажмите «Заблокировано» внизу слева, чтобы войти в режим редактирования.";
   } else {
     empty.style.display = "none";
   }
@@ -253,7 +304,7 @@ function renderMain() {
 }
 
 function renderSearchResults(query) {
-  document.getElementById("groupTitle").textContent = `Поиск: "${state.searchQuery.trim()}"`;
+  const q = state.searchQuery.trim();
   const grid = document.getElementById("buttonGrid");
   const empty = document.getElementById("emptyState");
   grid.innerHTML = "";
@@ -266,9 +317,14 @@ function renderSearchResults(query) {
     });
   });
 
+  const gc = document.getElementById("groupCount");
+  if (gc) gc.textContent = "";
+  document.getElementById("groupTitle").textContent = `Поиск: «${q}» — найдено: ${matches.length}`;
+  document.getElementById("groupTitle").title = `Поиск: «${q}»`;
+
   if (matches.length === 0) {
     empty.style.display = "block";
-    empty.textContent = "Ничего не найдено.";
+    empty.textContent = "Ничего не найдено. Нажмите Esc, чтобы сбросить поиск.";
     return;
   }
   empty.style.display = "none";
@@ -277,30 +333,63 @@ function renderSearchResults(query) {
     const tile = createTile(button, group, {
       showMove: false,
       showGroupTag: true,
+      searchQuery: query,
     });
     grid.appendChild(tile);
   });
 }
 
+function highlightText(text, query) {
+  const raw = String(text ?? "");
+  if (!query) return escapeHtml(raw);
+  const lower = raw.toLowerCase();
+  const q = query.toLowerCase();
+  if (!q) return escapeHtml(raw);
+  let out = "";
+  let pos = 0;
+  let idx;
+  while ((idx = lower.indexOf(q, pos)) !== -1) {
+    out += escapeHtml(raw.slice(pos, idx));
+    out += `<mark class="search-hit">${escapeHtml(raw.slice(idx, idx + q.length))}</mark>`;
+    pos = idx + q.length;
+  }
+  out += escapeHtml(raw.slice(pos));
+  return out;
+}
+
+const BADGE_ICONS = {
+  console: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></svg>',
+  admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 7.4-7 9-4-1.6-7-4.6-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>',
+  progress: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M5 19h14"/></svg>',
+};
+
+function tileBadgesHtml(btn) {
+  const items = [];
+  if (btn.console) items.push(`<span class="tile-badge console" title="Открывает окно консоли">${BADGE_ICONS.console}</span>`);
+  if (btn.admin) items.push(`<span class="tile-badge admin" title="Запуск от имени администратора (UAC)">${BADGE_ICONS.admin}</span>`);
+  if (btn.progress) items.push(`<span class="tile-badge progress" title="Копирование установщика с прогрессом">${BADGE_ICONS.progress}</span>`);
+  return items.length ? `<div class="tile-badges">${items.join("")}</div>` : "";
+}
+
 function createTile(btn, group, opts) {
   const desc = btn.comment || "";
-  const badges = [];
-  if (btn.console) badges.push('<span class="tile-badge">CONSOLE</span>');
-  if (btn.admin) badges.push('<span class="tile-badge admin">ADMIN</span>');
+  const query = opts.searchQuery || "";
+  const badges = tileBadgesHtml(btn);
 
   const isImgIcon = btn.icon && isImagePath(btn.icon);
   const tile = document.createElement("div");
   tile.className = "tile" + (btn.console ? " console" : "");
+  tile.title = desc ? `${btn.name} — ${desc}` : btn.name;
 
   const iconContent = isImgIcon
     ? '<div class="tile-icon"><img class="tile-icon-img" alt="" /></div>'
     : `<div class="tile-icon">${iconHtml(btn.icon, "▶")}</div>`;
 
   tile.innerHTML = `
-    ${badges.length ? `<div class="tile-badges">${badges.join("")}</div>` : ""}
+    ${badges}
     ${iconContent}
-    <div class="tile-name">${escapeHtml(btn.name)}</div>
-    ${desc ? `<div class="tile-cmd">${escapeHtml(desc)}</div>` : ""}
+    <div class="tile-name">${highlightText(btn.name, query)}</div>
+    ${desc ? `<div class="tile-cmd">${highlightText(desc, query)}</div>` : ""}
     <div class="tile-footer">
       <div class="tile-footer-left">
         ${
@@ -311,7 +400,7 @@ function createTile(btn, group, opts) {
                </div>`
             : ""
         }
-        ${opts.showGroupTag ? `<div class="tile-group-tag">${escapeHtml(group.name)}</div>` : ""}
+        ${opts.showGroupTag ? `<div class="tile-group-tag">${highlightText(group.name, query)}</div>` : ""}
       </div>
       <div class="tile-actions">
         <button class="tile-duplicate" title="Дублировать">⧉</button>
@@ -324,7 +413,11 @@ function createTile(btn, group, opts) {
     if (e.target.closest(".tile-actions") || e.target.closest(".tile-move")) return;
     if (state.editing) {
       openButtonEditor(group, btn);
+    } else if (btn.action === "sysinfo") {
+      openSysinfo();
     } else {
+      tile.classList.add("pressed");
+      setTimeout(() => tile.classList.remove("pressed"), 160);
       launchButton(btn);
     }
   });
@@ -337,14 +430,30 @@ function createTile(btn, group, opts) {
   tile.querySelector(".tile-delete").addEventListener("click", async (e) => {
     e.stopPropagation();
     try {
-      const confirmed = await showConfirm("Удаление кнопки", `Удалить кнопку «${btn.name}»?`);
+      const confirmed = await showConfirm("Удаление кнопки", `Удалить кнопку «${btn.name}»?`, { danger: true, okText: "Удалить" });
       if (!confirmed) return;
-      group.buttons = group.buttons.filter((b) => b.id !== btn.id);
+      const groupId = group.id;
+      const idx = group.buttons.findIndex((b) => b.id === btn.id);
+      if (idx === -1) return;
+      const removed = group.buttons[idx];
+      group.buttons.splice(idx, 1);
       await persist();
       render();
-      showToast("Кнопка удалена");
+      showToast("Кнопка удалена", "success", {
+        label: "Отменить",
+        onClick: async () => {
+          const g = state.config.groups.find((gg) => gg.id === groupId);
+          if (!g) return;
+          const pos = Math.min(idx, g.buttons.length);
+          g.buttons.splice(pos, 0, removed);
+          state.activeGroupId = g.id;
+          await persist();
+          render();
+          showToast("Кнопка восстановлена", "success");
+        },
+      });
     } catch (err) {
-      showToast("Ошибка: " + err.message);
+      showToast("Ошибка: " + err.message, "error");
     }
   });
 
@@ -355,7 +464,7 @@ function createTile(btn, group, opts) {
     group.buttons.splice(idx + 1, 0, copy);
     await persist();
     render();
-    showToast("Кнопка продублирована");
+    showToast("Кнопка продублирована", "success");
   });
 
   if (opts.showMove) {
@@ -392,11 +501,35 @@ function moveButton(group, button, direction) {
 }
 
 let searchTimer = null;
-document.getElementById("searchInput").addEventListener("input", (e) => {
+const searchInput = document.getElementById("searchInput");
+searchInput.addEventListener("input", (e) => {
   state.searchQuery = e.target.value;
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => render(), 150);
 });
+
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  if (!state.searchQuery.trim()) return;
+  const first = document.querySelector("#buttonGrid .tile");
+  if (first) {
+    e.preventDefault();
+    first.click();
+  }
+});
+
+function focusSearch() {
+  searchInput.focus();
+  searchInput.select();
+}
+
+function clearSearch() {
+  searchInput.value = "";
+  state.searchQuery = "";
+  clearTimeout(searchTimer);
+  render();
+  searchInput.blur();
+}
 
 const _escDiv = document.createElement("div");
 function escapeHtml(str) {
@@ -405,35 +538,137 @@ function escapeHtml(str) {
 }
 
 // ---------- Запуск ----------
+let _lastLaunch = { id: null, at: 0 };
+
 async function launchButton(btn) {
+  const now = Date.now();
+  if (_lastLaunch.id === btn.id && now - _lastLaunch.at < 1200) return;
+  _lastLaunch = { id: btn.id, at: now };
+  showToast(`Запуск: ${btn.name}`);
   try {
     await invoke("launch_program", {
       command: btn.command,
       console: !!btn.console,
       powershell: !!btn.powershell,
       admin: !!btn.admin,
+      progress: !!btn.progress,
     });
   } catch (err) {
-    showToast("Ошибка запуска: " + err);
+    showToast("Ошибка запуска: " + err, "error");
   }
 }
+
+// ---------- Сведения о компьютере ----------
+
+let _sysinfoCache = null;
+
+async function loadSysinfo() {
+  const body = document.getElementById("sysinfoBody");
+  body.innerHTML = '<div class="sysinfo-loading">Собираю сведения…</div>';
+  try {
+    const raw = await invoke("get_system_info");
+    const data = JSON.parse(raw);
+    _sysinfoCache = data;
+    body.innerHTML = renderSysinfo(data);
+  } catch (err) {
+    _sysinfoCache = null;
+    body.innerHTML = `<div class="sysinfo-error">Не удалось получить сведения.<br><br>${escapeHtml(String(err))}</div>`;
+  }
+}
+
+function renderSysinfo(data) {
+  const parts = [];
+
+  const host = data.hostname || "—";
+  parts.push(`
+    <div class="sysinfo-block">
+      <div class="sysinfo-label">Имя компьютера</div>
+      <div class="sysinfo-value sysinfo-hl">${escapeHtml(host)}</div>
+    </div>
+  `);
+
+  const nets = Array.isArray(data.networks) ? data.networks : [];
+  if (nets.length === 0) {
+    parts.push(`
+      <div class="sysinfo-block">
+        <div class="sysinfo-label">Сеть</div>
+        <div class="sysinfo-value sysinfo-dim">Активных интерфейсов не найдено</div>
+      </div>
+    `);
+  }
+
+  nets.forEach((n) => {
+    parts.push(`
+      <div class="sysinfo-block">
+        <div class="sysinfo-label">${escapeHtml(n.name || "Интерфейс")} · ${escapeHtml(n.type || "")}</div>
+        <div class="sysinfo-row">
+          <span class="sysinfo-key">IP</span>
+          <span class="sysinfo-value sysinfo-hl">${escapeHtml(n.ip || "—")}</span>
+        </div>
+        <div class="sysinfo-row">
+          <span class="sysinfo-key">MAC</span>
+          <span class="sysinfo-value">${escapeHtml(n.mac || "—")}</span>
+        </div>
+      </div>
+    `);
+  });
+
+  return parts.join("");
+}
+
+async function openSysinfo() {
+  openModal("sysinfoModal");
+  await loadSysinfo();
+}
+
+document.getElementById("sysinfoBtn").addEventListener("click", () => openSysinfo());
+
+document.getElementById("sysinfoRefresh").addEventListener("click", () => loadSysinfo());
+
+document.getElementById("sysinfoCopy").addEventListener("click", async () => {
+  if (!_sysinfoCache) {
+    showToast("Нечего копировать");
+    return;
+  }
+  const d = _sysinfoCache;
+  const lines = [`Компьютер: ${d.hostname || "—"}`];
+  (d.networks || []).forEach((n) => {
+    lines.push(`${n.name || "Интерфейс"} (${n.type || ""}): IP ${n.ip || "—"}, MAC ${n.mac || "—"}`);
+  });
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Скопировано", "success");
+  } catch {
+    // Запасной путь для старых WebView
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast("Скопировано", "success");
+  }
+});
 
 // ---------- Режим редактирования ----------
 const lockBtn = document.getElementById("lockBtn");
 const lockLabel = document.getElementById("lockLabel");
 
+function setEditing(v) {
+  state.editing = v;
+  updateLockUI();
+  render();
+}
+
 lockBtn.addEventListener("click", async () => {
   if (state.editing) {
-    state.editing = false;
-    updateLockUI();
-    render();
+    setEditing(false);
     return;
   }
   const hasPw = await invoke("has_password");
   if (!hasPw) {
-    state.editing = true;
-    updateLockUI();
-    render();
+    setEditing(true);
     showToast("Пароль не задан. Рекомендуем установить его в настройках.");
     return;
   }
@@ -444,15 +679,26 @@ lockBtn.addEventListener("click", async () => {
   document.getElementById("passwordInput").focus();
 });
 
+document.getElementById("editDoneBtn").addEventListener("click", () => setEditing(false));
+
 function updateLockUI() {
   lockBtn.classList.toggle("unlocked", state.editing);
   lockLabel.textContent = state.editing ? "Редактирование" : "Заблокировано";
+  lockBtn.title = state.editing ? "Выйти из режима редактирования" : "Включить режим редактирования";
+  lockBtn.setAttribute("aria-pressed", state.editing ? "true" : "false");
+  const shackle = document.getElementById("lockShackle");
+  if (shackle) shackle.setAttribute("d", state.editing ? "M8 11V7a4 4 0 0 1 7.5-2" : "M8 11V7a4 4 0 0 1 8 0V11");
 }
 
 // ---------- Тема ----------
 function applyTheme() {
   const theme = state.config.theme || "dark";
-  document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "");
+  const isLight = theme === "light";
+  document.documentElement.setAttribute("data-theme", isLight ? "light" : "");
+  const label = document.getElementById("themeLabel");
+  if (label) label.textContent = isLight ? "Светлая" : "Тёмная";
+  const btn = document.getElementById("themeBtn");
+  if (btn) btn.title = isLight ? "Тема: светлая (переключить на тёмную)" : "Тема: тёмная (переключить на светлую)";
 }
 
 document.getElementById("themeBtn").addEventListener("click", async () => {
@@ -466,9 +712,7 @@ document.getElementById("passwordSubmit").addEventListener("click", async () => 
   const ok = await invoke("verify_password", { password: pw });
   if (ok) {
     closeModal("passwordModal");
-    state.editing = true;
-    updateLockUI();
-    render();
+    setEditing(true);
   } else {
     document.getElementById("passwordError").textContent = "Неверный пароль";
   }
@@ -511,13 +755,13 @@ document.getElementById("groupSubmit").addEventListener("click", async () => {
 document.getElementById("deleteGroupBtn").addEventListener("click", async () => {
   const group = activeGroup();
   if (!group) return;
-  const confirmed = await showConfirm("Удаление группы", `Удалить группу «${group.name}» со всеми кнопками?`);
+  const confirmed = await showConfirm("Удаление группы", `Удалить группу «${group.name}» со всеми кнопками?`, { danger: true, okText: "Удалить" });
   if (!confirmed) return;
   state.config.groups = state.config.groups.filter((g) => g.id !== group.id);
   state.activeGroupId = state.config.groups[0]?.id || null;
   await persist();
   render();
-  showToast("Группа удалена");
+  showToast("Группа удалена", "success");
 });
 
 // ---------- Кнопки ----------
@@ -535,6 +779,73 @@ function populateGroupSelect(selectedGroupId) {
   });
 }
 
+const EMOJI_LIST = ["📁","📄","📊","📈","🖥️","💾","🔐","🔒","🌐","🖨️","✉️","📝","🧮","⚙️","🔧","🔎","📌","🚀","☕","⏰","📞","🗂️","🛠️","📦","🖼️","🎵","▶️","✅","🏢","🔑","🧩","📋","📎","💬","📅","👤","🛡️","📉","📑","🗄️","📇","✏️","🔔","💡","🧾","📤","📥","🔄","❓","ℹ️","⭐","🏷️","🎯","🧰","📠","📧","🗒️","🖊️","📐","🧭","🗺️","💳","🔢","🔤","🆘","🛑","⛔","🚫","✔️"];
+
+function initEmojiPicker() {
+  const picker = document.getElementById("emojiPicker");
+  if (!picker) return;
+  picker.innerHTML = "";
+  EMOJI_LIST.forEach((em) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = em;
+    b.title = em;
+    b.addEventListener("click", () => {
+      document.getElementById("btnIconInput").value = em;
+      picker.classList.remove("open");
+      updateButtonPreview();
+    });
+    picker.appendChild(b);
+  });
+}
+
+function isProgressApplicable(cmd) {
+  const s = String(cmd || "").trim();
+  if (!s) return false;
+  if (/\bwinget(\.exe)?\b/i.test(s)) return false;
+  return /\.(msi|exe)(["'\s]|$)/i.test(s);
+}
+
+function updateProgressOption() {
+  const cmd = document.getElementById("btnCommandInput").value;
+  const row = document.getElementById("progressOption");
+  const input = document.getElementById("btnProgressInput");
+  if (!row || !input) return;
+  const applicable = isProgressApplicable(cmd);
+  row.style.display = applicable ? "" : "none";
+  if (!applicable) input.checked = false;
+}
+
+function updateButtonPreview() {
+  const el = document.getElementById("btnTilePreview");
+  if (!el) return;
+  const name = document.getElementById("btnNameInput").value.trim() || "Название кнопки";
+  const desc = document.getElementById("btnCommentInput").value.trim();
+  const iconVal = document.getElementById("btnIconInput").value.trim();
+  const btn = {
+    name,
+    comment: desc,
+    icon: iconVal,
+    console: document.getElementById("btnConsoleInput").checked,
+    admin: document.getElementById("btnAdminInput").checked,
+    progress: document.getElementById("btnProgressInput").checked,
+  };
+  el.className = "tile tile-preview-tile" + (btn.console ? " console" : "");
+  const isImg = iconVal && isImagePath(iconVal);
+  el.innerHTML = `
+    ${tileBadgesHtml(btn)}
+    ${isImg ? '<div class="tile-icon"><img class="tile-icon-img" alt="" /></div>' : `<div class="tile-icon">${iconHtml(iconVal, "▶")}</div>`}
+    <div class="tile-name">${escapeHtml(name)}</div>
+    ${desc ? `<div class="tile-cmd">${escapeHtml(desc)}</div>` : ""}
+  `;
+  if (isImg) {
+    loadIcon(iconVal).then((uri) => {
+      const img = el.querySelector(".tile-icon-img");
+      if (img && uri) img.src = uri;
+    });
+  }
+}
+
 function openButtonEditor(group, button) {
   editingButtonRef = { group, button };
   document.getElementById("buttonModalTitle").textContent = button ? "Редактировать кнопку" : "Новая кнопка";
@@ -546,9 +857,33 @@ function openButtonEditor(group, button) {
   document.getElementById("btnConsoleInput").checked = !!button?.console;
   document.getElementById("btnPowershellInput").checked = !!button?.powershell;
   document.getElementById("btnAdminInput").checked = !!button?.admin;
+  document.getElementById("btnProgressInput").checked = !!button?.progress;
+  document.getElementById("emojiPicker").classList.remove("open");
+  updateProgressOption();
+  updateButtonPreview();
   openModal("buttonModal");
   document.getElementById("btnNameInput").focus();
 }
+
+initEmojiPicker();
+["btnNameInput", "btnCommentInput", "btnIconInput"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", updateButtonPreview);
+});
+["btnConsoleInput", "btnAdminInput"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", updateButtonPreview);
+});
+document.getElementById("btnProgressInput").addEventListener("change", updateButtonPreview);
+document.getElementById("btnPowershellInput").addEventListener("change", () => {
+  updateProgressOption();
+  updateButtonPreview();
+});
+document.getElementById("btnCommandInput").addEventListener("input", () => {
+  updateProgressOption();
+  updateButtonPreview();
+});
+document.getElementById("btnEmojiToggle").addEventListener("click", () => {
+  document.getElementById("emojiPicker").classList.toggle("open");
+});
 
 document.getElementById("addButtonBtn").addEventListener("click", () => {
   const group = activeGroup();
@@ -569,9 +904,11 @@ document.getElementById("btnBrowseFile").addEventListener("click", async () => {
       ? `Start-Process "${path}"`
       : `start "" "${path}"`;
     textarea.value = textarea.value ? `${textarea.value}\n${line}` : line;
+    updateProgressOption();
+    updateButtonPreview();
     textarea.focus();
   } catch (err) {
-    showToast("Не удалось открыть диалог выбора файла: " + err);
+    showToast("Не удалось открыть диалог выбора файла: " + err, "error");
   }
 });
 
@@ -624,6 +961,8 @@ document.getElementById("btnShortcutTemplate").addEventListener("click", () => {
   // (при запуске от админа ярлык попал бы на рабочий стол админа).
   document.getElementById("btnPowershellInput").checked = true;
   document.getElementById("btnAdminInput").checked = false;
+  updateProgressOption();
+  updateButtonPreview();
   textarea.focus();
 });
 
@@ -631,7 +970,7 @@ document.getElementById("buttonSubmit").addEventListener("click", async () => {
   const name = document.getElementById("btnNameInput").value.trim();
   const command = document.getElementById("btnCommandInput").value.trim();
   if (!name || !command) {
-    showToast("Укажите название и команду");
+    showToast("Укажите название и команду", "error");
     return;
   }
   const comment = document.getElementById("btnCommentInput").value.trim();
@@ -639,6 +978,7 @@ document.getElementById("buttonSubmit").addEventListener("click", async () => {
   const isConsole = document.getElementById("btnConsoleInput").checked;
   const isPowershell = document.getElementById("btnPowershellInput").checked;
   const isAdmin = document.getElementById("btnAdminInput").checked;
+  const isProgress = document.getElementById("btnProgressInput").checked;
   const targetGroupId = document.getElementById("btnGroupSelect").value;
   const targetGroup = state.config.groups.find((g) => g.id === targetGroupId) || editingButtonRef.group;
 
@@ -650,6 +990,7 @@ document.getElementById("buttonSubmit").addEventListener("click", async () => {
       console: isConsole,
       powershell: isPowershell,
       admin: isAdmin,
+      progress: isProgress,
       icon,
     });
     if (targetGroup.id !== editingButtonRef.group.id) {
@@ -668,6 +1009,7 @@ document.getElementById("buttonSubmit").addEventListener("click", async () => {
       console: isConsole,
       powershell: isPowershell,
       admin: isAdmin,
+      progress: isProgress,
       icon,
     });
     state.activeGroupId = targetGroup.id;
@@ -691,7 +1033,7 @@ document.getElementById("changePasswordSubmit").addEventListener("click", async 
   try {
     await invoke("set_password", { oldPassword: oldPw, newPassword: newPw });
     closeModal("changePasswordModal");
-    showToast(newPw ? "Пароль обновлён" : "Защита паролем отключена");
+    showToast(newPw ? "Пароль обновлён" : "Защита паролем отключена", "success");
   } catch (err) {
     document.getElementById("changePasswordError").textContent = String(err);
   }
@@ -717,16 +1059,16 @@ document.getElementById("settingsSubmit").addEventListener("click", async () => 
   await persist();
   await applyBranding();
   closeModal("settingsModal");
-  showToast("Настройки сохранены");
+  showToast("Настройки сохранены", "success");
 });
 
 // ---------- Экспорт/Импорт ----------
 document.getElementById("exportConfigBtn").addEventListener("click", async () => {
   try {
     const path = await invoke("export_config");
-    showToast("Конфигурация экспортирована: " + path);
+    showToast("Конфигурация экспортирована: " + path, "success");
   } catch (err) {
-    showToast("Ошибка экспорта: " + err);
+    showToast("Ошибка экспорта: " + err, "error");
   }
 });
 
@@ -734,9 +1076,9 @@ document.getElementById("importConfigBtn").addEventListener("click", async () =>
   try {
     await invoke("import_config");
     await loadConfig();
-    showToast("Конфигурация импортирована");
+    showToast("Конфигурация импортирована", "success");
   } catch (err) {
-    showToast("Ошибка импорта: " + err);
+    showToast("Ошибка импорта: " + err, "error");
   }
 });
 
@@ -927,7 +1269,64 @@ document.addEventListener("mouseup", (e) => {
   finishDrag(e.clientX, e.clientY);
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && dragState) cancelDrag();
+  if (e.key === "Escape" && dragState) {
+    cancelDrag();
+    return;
+  }
+  const tag = (e.target && e.target.tagName ? e.target.tagName : "").toLowerCase();
+  const typing = tag === "input" || tag === "textarea" || tag === "select";
+  const openModals = [...document.querySelectorAll(".modal-overlay.open")];
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    if (openModals.length === 0) {
+      e.preventDefault();
+      focusSearch();
+    }
+    return;
+  }
+  if (e.key === "/" && !typing && openModals.length === 0) {
+    e.preventDefault();
+    focusSearch();
+    return;
+  }
+  if (e.key === "Escape") {
+    if (openModals.length > 0) {
+      const top = openModals[openModals.length - 1];
+      if (top.id === "confirmModal") document.getElementById("confirmCancel").click();
+      else closeModal(top.id);
+      e.preventDefault();
+      return;
+    }
+    if (document.activeElement === searchInput) searchInput.blur();
+    if (state.searchQuery) {
+      clearSearch();
+      e.preventDefault();
+    }
+    return;
+  }
+  if (e.key === "Enter") {
+    if (document.getElementById("confirmModal").classList.contains("open")) {
+      if (tag === "button") return; // пусть нажатая кнопка обработает Enter сама
+      e.preventDefault();
+      document.getElementById("confirmOk").click();
+      return;
+    }
+    if (document.getElementById("groupModal").classList.contains("open") && e.target.id === "groupNameInput") {
+      e.preventDefault();
+      document.getElementById("groupSubmit").click();
+      return;
+    }
+    if (document.getElementById("settingsModal").classList.contains("open") && (e.target.id === "appNameInput" || e.target.id === "appLogoInput")) {
+      e.preventDefault();
+      document.getElementById("settingsSubmit").click();
+      return;
+    }
+    if (document.getElementById("changePasswordModal").classList.contains("open") && (e.target.id === "oldPasswordInput" || e.target.id === "newPasswordInput")) {
+      e.preventDefault();
+      document.getElementById("changePasswordSubmit").click();
+      return;
+    }
+  }
 });
 document.addEventListener("click", (e) => {
   if (Date.now() - suppressNextClick < 500) {

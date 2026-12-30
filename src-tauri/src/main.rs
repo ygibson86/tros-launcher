@@ -37,6 +37,18 @@ struct ButtonConfig {
     /// Запускать с повышенными правами (UAC-запрос)
     #[serde(default)]
     admin: bool,
+    /// Копировать установщик с сервера локально, показывая окно прогресса.
+    /// Нужно для больших пакетов (сотни МБ): иначе msiexec/инсталлятор
+    /// сначала молча тянет файл с шары, и пользователю кажется, что кнопка
+    /// не сработала.
+    #[serde(default)]
+    progress: bool,
+    /// Особое действие вместо запуска команды.
+    ///   ""          — обычный запуск (по умолчанию);
+    ///   "sysinfo"   — открыть окно со сведениями о компьютере.
+    /// Поле нужно, чтобы кнопка-информация не пыталась ничего запускать.
+    #[serde(default)]
+    action: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -98,6 +110,7 @@ impl Default for AppConfig {
                         powershell: false,
                         icon: "🧮".into(),
                         admin: false,
+                        progress: false,                        action: String::new(),
                     },
                     ButtonConfig {
                         id: "btn_notepad".into(),
@@ -108,6 +121,7 @@ impl Default for AppConfig {
                         powershell: false,
                         icon: "📝".into(),
                         admin: false,
+                        progress: false,                        action: String::new(),
                     },
                     ButtonConfig {
                         id: "btn_ping".into(),
@@ -118,6 +132,7 @@ impl Default for AppConfig {
                         powershell: false,
                         icon: "📡".into(),
                         admin: false,
+                        progress: false,                        action: String::new(),
                     },
                 ],
             }],
@@ -156,10 +171,16 @@ fn read_config(path: &PathBuf) -> AppConfig {
 }
 
 fn write_config(path: &PathBuf, cfg: &AppConfig) -> Result<(), String> {
-    // Резервная копия предыдущего конфига (config.json.bak): если новый файл
-    // повредится при записи или будет случайно удалён, всегда можно откатиться.
+    // Резервная копия предыдущего конфига (bak\config.json.bak) — в подпапке bak
+    // рядом с config.json, а не в корне рядом с exe. Если скопировать не вышло —
+    // просто пропускаем, чтобы сохранение не сломалось.
     if path.exists() {
-        let _ = fs::copy(path, PathBuf::from(format!("{}.bak", path.display())));
+        if let Some(dir) = path.parent() {
+            let bak_dir = dir.join("bak");
+            if fs::create_dir_all(&bak_dir).is_ok() {
+                let _ = fs::copy(path, bak_dir.join("config.json.bak"));
+            }
+        }
     }
     let data = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     fs::write(path, data).map_err(|e| e.to_string())
@@ -684,6 +705,149 @@ fn import_config(state: State<AppState>, app: tauri::AppHandle) -> Result<(), St
 
 // =================================================
 
+/// Достаёт путь к установочному пакету из текста команды кнопки.
+///
+/// Понимает основные варианты, которые пишут в поле «Команда»:
+///   `start "" "soft\app.msi"`
+///   `start "" "soft\setup.exe" --silent --install`
+///   `msiexec /i "soft\app.msi" /qr ...`
+///   `"soft\app.msi"`
+///   `soft\app.msi`
+///
+/// Возвращает путь ровно в том виде, в каком он был в команде (относительный
+/// или абсолютный) — скрипт сам развернёт его от папки лаунчера через $LDIR.
+fn extract_installer_path(command: &str, _exe_dir: &str) -> Option<String> {
+    const KNOWN: [&str; 5] = [".msi", ".exe", ".msix", ".appx", ".msixbundle"];
+
+    // 1. Ищем в кавычках: start "" "путь.msi" / msiexec /i "путь.msi"
+    let mut rest = command;
+    while let Some(start) = rest.find('"') {
+        let after = &rest[start + 1..];
+        let end = match after.find('"') {
+            Some(e) => e,
+            None => break,
+        };
+        let candidate = &after[..end];
+        let lower = candidate.to_lowercase();
+        if KNOWN.iter().any(|ext| lower.ends_with(ext)) {
+            return Some(candidate.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+
+    // 2. Без кавычек: берём слово с известным расширением
+    for token in command.split_whitespace() {
+        let clean = token.trim_matches('"');
+        if clean.is_empty() || clean.starts_with('-') || clean.starts_with('/') {
+            continue;
+        }
+        let lower = clean.to_lowercase();
+        if KNOWN.iter().any(|ext| lower.ends_with(ext)) {
+            return Some(clean.to_string());
+        }
+    }
+
+    None
+}
+
+/// Возвращает «хвост» команды после пути к установщику — дополнительные ключи,
+/// которые надо передать самому установщику (например `--silent --install`
+/// у Chromium GOST или `/qn` у MSI).
+///
+/// Хвост, начинающийся с `/`, считаем ключами msiexec и отбрасываем: скрипт
+/// всё равно вызывает `msiexec /i`, а такие параметры вроде `/qr` он не
+/// разбирает — безопаснее не передавать ничего, чем передать не то.
+fn trailing_installer_args(command: &str, package: &str) -> Option<String> {
+    let idx = command.find(package)?;
+    let tail = &command[idx + package.len()..];
+
+    // срезаем закрывающую кавычку, если путь был в кавычках
+    let tail = tail.trim_start_matches('"').trim();
+
+    if tail.is_empty() {
+        return None;
+    }
+    // Ключи вида /qn /qr -- это параметры msiexec, а не установщика
+    if tail.starts_with('/') {
+        return None;
+    }
+    // `start`-специфичный мусор вроде `^^^` тоже не нужен
+    if tail.len() > 200 {
+        return None;
+    }
+
+    Some(tail.to_string())
+}
+
+// =================================================
+
+/// Встроенный скрипт сбора сведений о компьютере.
+/// Вшит в бинарник, чтобы лаунчер оставался одним файлом.
+const SYSINFO_PS1: &str = include_str!("sysinfo.ps1");
+
+/// Отдаёт сведения о компьютере в виде JSON-строки.
+///
+/// Почему PowerShell, а не Rust: собрать MAC/IP активных интерфейсов нативно —
+/// это GetAdaptersAddresses через unsafe WinAPI. Скрипт делает то же самое
+/// в 20 строк и легко расширяется (диски, версия Windows и т.п.).
+///
+/// Возвращаем строку, а не структуру: фронтенд разберёт её через JSON.parse,
+/// и добавление новых полей не потребует правок в Rust.
+#[tauri::command]
+fn get_system_info() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let ps_path = std::env::temp_dir().join(gen_temp_name("ps1"));
+        write_script_file(&ps_path, SYSINFO_PS1, true)?;
+        let ps_path_str = ps_path.to_string_lossy().to_string();
+
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &ps_path_str,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Не удалось запустить сбор сведений: {}", e))?;
+
+        let _ = fs::remove_file(&ps_path);
+
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr).to_string();
+            return Err(format!("Сбор сведений завершился с ошибкой: {}", err));
+        }
+
+        let json = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if json.is_empty() {
+            return Err("Скрипт не вернул данных".into());
+        }
+
+        Ok(json)
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err("Сбор сведений поддерживается только на Windows".into())
+    }
+}
+
+/// Встроенный скрипт для кнопок с галочкой «Копировать с прогрессом».
+///
+/// Зачем он нужен: когда команда кнопки — `start "" "\\server\share\app.msi"`,
+/// Windows передаёт файл установщику, а тот сперва МОЛЧА копирует пакет
+/// локально (msiexec — в C:\Windows\Installer). На пакете 318 МБ при сетевой
+/// скорости 2 МБ/с это ~2,5 минуты, в течение которых на экране ничего не
+/// происходит, и пользователь считает, что кнопка не работает.
+///
+/// Скрипт делает копирование сам, показывая окно с полосой прогресса,
+/// скоростью и оставшимся временем, а установщику отдаёт уже локальный файл.
+/// Вшиваем его в бинарник через include_str!, чтобы лаунчер оставался
+/// портативным одним exe — без внешних файлов рядом.
+const PROGRESS_INSTALL_PS1: &str = include_str!("progress_install.ps1");
+
 #[tauri::command]
 fn launch_program(
     state: State<AppState>,
@@ -692,6 +856,7 @@ fn launch_program(
     console: bool,
     powershell: bool,
     admin: bool,
+    progress: Option<bool>,
 ) -> Result<(), String> {
     let minimize = state.config_cache.lock().unwrap().minimize_on_launch;
     if minimize {
@@ -702,6 +867,82 @@ fn launch_program(
     {
         let exe_dir = get_exe_dir();
         let exe_dir_str = exe_dir.to_string_lossy().to_string();
+
+        // ---------- Режим «Копировать с прогрессом» ----------
+        //
+        // Пользователь оставил в команде обычный вид (`start "" "файл.msi"` или
+        // просто путь к пакету) — вытаскиваем путь к установщику и отдаём его
+        // встроенному скрипту, который покажет окно копирования.
+        if progress.unwrap_or(false) {
+            if let Some(package) = extract_installer_path(&command, &exe_dir_str) {
+                let ps_path = std::env::temp_dir().join(gen_temp_name("ps1"));
+                write_script_file(&ps_path, PROGRESS_INSTALL_PS1, true)?;
+                let ps_path_str = ps_path.to_string_lossy().to_string();
+
+                let app_name = std::path::Path::new(&package)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Приложение")
+                    .to_string();
+
+                let mut args = vec![
+                    "-NoProfile".to_string(),
+                    "-ExecutionPolicy".to_string(),
+                    "Bypass".to_string(),
+                    "-File".to_string(),
+                    format!("\"{}\"", ps_path_str),
+                    "-Package".to_string(),
+                    format!("\"{}\"", package),
+                    "-AppName".to_string(),
+                    format!("\"{}\"", app_name),
+                    "-BaseDir".to_string(),
+                    format!("\"{}\"", exe_dir_str),
+                ];
+
+                // Ключи, которые пользователь дописал после пути (например
+                // `--silent --install` у Chromium GOST), передаём установщику.
+                if let Some(extra) = trailing_installer_args(&command, &package) {
+                    args.push("-Arguments".to_string());
+                    args.push(format!("\"{}\"", extra));
+                }
+
+                let params = args.join(" ");
+
+                if admin {
+                    let handle =
+                        winadmin::run_elevated("powershell.exe", &params, false, &exe_dir_str)?;
+                    std::thread::spawn(move || {
+                        winadmin::wait_and_close(handle);
+                        let _ = fs::remove_file(&ps_path);
+                    });
+                } else {
+                    let mut c = Command::new("powershell");
+                    c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &ps_path_str]);
+                    c.arg("-Package").arg(&package);
+                    c.arg("-AppName").arg(&app_name);
+                    c.arg("-BaseDir").arg(&exe_dir_str);
+                    if let Some(extra) = trailing_installer_args(&command, &package) {
+                        c.arg("-Arguments").arg(&extra);
+                    }
+                    c.creation_flags(CREATE_NO_WINDOW);
+                    c.current_dir(&exe_dir);
+                    let child = c
+                        .spawn()
+                        .map_err(|e| format!("Не удалось запустить: {}", e))?;
+
+                    std::thread::spawn(move || {
+                        let mut child = child;
+                        let _ = child.wait();
+                        let _ = fs::remove_file(&ps_path);
+                    });
+                }
+                return Ok(());
+            }
+            // Путь не распознан — молча падаем в обычный режим, чтобы кнопка
+            // не перестала работать вовсе.
+        }
+
+        // ---------- Обычный режим ----------
         let ext = if powershell { "ps1" } else { "bat" };
         let tmp_path = std::env::temp_dir().join(gen_temp_name(ext));
         let content = build_script_content(&command, console, powershell, &exe_dir_str);
@@ -802,6 +1043,7 @@ fn main() {
             pick_and_copy_icon,
             read_icon_file,
             launch_program,
+            get_system_info,
             export_config,
             import_config,
         ])
@@ -811,7 +1053,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_script_content, translit_to_latin};
+    use super::{build_script_content, extract_installer_path, trailing_installer_args, translit_to_latin};
 
     #[test]
     fn translit_russian_names() {
@@ -858,5 +1100,100 @@ mod tests {
         let s = build_script_content("Write-Host hi", false, true, r"C:\Apps\My Launcher");
         assert!(s.contains("Set-Location -LiteralPath 'C:\\Apps\\My Launcher'"), "{}", s);
         assert!(s.contains("$LDIR = 'C:\\Apps\\My Launcher'"), "{}", s);
+    }
+
+    // ---------- Тесты распознавания установщика ----------
+
+    #[test]
+    fn extract_path_from_start_command() {
+        let c = r#"start "" "T:\share\RU02\[ ! ]\TROS-APPS-USER\soft\vkworkspace.msi""#;
+        assert_eq!(
+            extract_installer_path(c, ""),
+            Some(r"T:\share\RU02\[ ! ]\TROS-APPS-USER\soft\vkworkspace.msi".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_path_relative() {
+        assert_eq!(
+            extract_installer_path(r#"start "" ".\soft\ChromeSetup.exe""#, ""),
+            Some(r".\soft\ChromeSetup.exe".to_string())
+        );
+        assert_eq!(
+            extract_installer_path(r"soft\vkworkspace.msi", ""),
+            Some(r"soft\vkworkspace.msi".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_path_from_msiexec() {
+        let c = r#"msiexec /i "\\srv\share\1C\1CEnterprise 8 Thin client (x86-64).msi" /qr TRANSFORMS="x.mst""#;
+        assert_eq!(
+            extract_installer_path(c, ""),
+            Some(r"\\srv\share\1C\1CEnterprise 8 Thin client (x86-64).msi".to_string())
+        );
+    }
+
+    #[test]
+    fn extract_path_ignores_plain_commands() {
+        assert_eq!(extract_installer_path("calc.exe", ""), Some("calc.exe".to_string()));
+        assert_eq!(extract_installer_path("ping google.com -t", ""), None);
+        assert_eq!(extract_installer_path("", ""), None);
+    }
+
+    #[test]
+    fn trailing_args_after_package() {
+        let c = r#"start "" "T:\soft\chromium-gost-150.exe"  --silent --install"#;
+        let pkg = r"T:\soft\chromium-gost-150.exe";
+        assert_eq!(
+            trailing_installer_args(c, pkg),
+            Some("--silent --install".to_string())
+        );
+    }
+
+    #[test]
+    fn trailing_args_dropped_for_msiexec_switches() {
+        let c = r#"msiexec /i "T:\soft\app.msi" /qr /norestart"#;
+        let pkg = r"T:\soft\app.msi";
+        // /qr — параметр msiexec, а не установщика: не передаём
+        assert_eq!(trailing_installer_args(c, pkg), None);
+    }
+
+    #[test]
+    fn trailing_args_none_when_nothing_follows() {
+        let c = r#"start "" "T:\soft\app.msi""#;
+        assert_eq!(trailing_installer_args(c, r"T:\soft\app.msi"), None);
+    }
+
+    #[test]
+    fn write_config_backup_goes_to_bak_dir() {
+        use super::{write_config, AppConfig};
+        let dir = std::env::temp_dir().join(format!(
+            "tros_launcher_write_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+
+        let cfg1 = AppConfig::default();
+        write_config(&cfg_path, &cfg1).unwrap();
+        assert!(!dir.join("config.json.bak").exists());
+
+        let mut cfg2 = AppConfig::default();
+        cfg2.app_name = "CHANGED_TEST_NAME".to_string();
+        write_config(&cfg_path, &cfg2).unwrap();
+        assert!(!dir.join("config.json.bak").exists(), "бэкап не должен появляться в корне");
+        let bak = dir.join("bak").join("config.json.bak");
+        assert!(bak.exists(), "бэкап должен быть в bak/config.json.bak");
+        let bak_text = std::fs::read_to_string(&bak).unwrap();
+        assert!(!bak_text.contains("CHANGED_TEST_NAME"));
+        assert!(std::fs::read_to_string(&cfg_path).unwrap().contains("CHANGED_TEST_NAME"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

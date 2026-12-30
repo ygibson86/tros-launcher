@@ -3,6 +3,7 @@
   "app_name": "LAUNCHER",
   "app_logo": "L",
   "minimize_on_launch": true,
+  "theme": "dark",
   "groups": [
     {
       "id": "group_default",
@@ -16,7 +17,9 @@
           "console": false,
           "powershell": false,
           "icon": "🧮",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         },
         {
           "id": "btn_notepad",
@@ -26,7 +29,9 @@
           "console": false,
           "powershell": false,
           "icon": "📝",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         },
         {
           "id": "btn_ping",
@@ -36,7 +41,9 @@
           "console": true,
           "powershell": false,
           "icon": "📡",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         },
         {
           "id": "btn_ps_example",
@@ -46,7 +53,9 @@
           "console": true,
           "powershell": true,
           "icon": "💾",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         },
         {
           "id": "btn_unc_example",
@@ -56,7 +65,9 @@
           "console": false,
           "powershell": false,
           "icon": "🗂️",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         },
         {
           "id": "btn_open_file_example",
@@ -66,7 +77,9 @@
           "console": false,
           "powershell": false,
           "icon": "📊",
-          "admin": false
+          "admin": false,
+          "progress": false,
+          "action": ""
         }
       ]
     }

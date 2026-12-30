@@ -22,46 +22,67 @@
       <button class="add-group-btn hidden-locked" id="addGroupBtn">+ Группа</button>
 
       <div class="sidebar-footer">
-        <button class="icon-btn hidden-locked" id="settingsBtn" title="Настройки лаунчера">
+        <div class="footer-edit-actions hidden-locked">
+        <button class="icon-btn compact" id="settingsBtn" title="Настройки лаунчера">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           <span>Настройки</span>
         </button>
-        <button class="icon-btn hidden-locked" id="passwordSettingsBtn" title="Пароль настроек">
+        <button class="icon-btn compact" id="passwordSettingsBtn" title="Пароль настроек">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="4" y="11" width="16" height="9" rx="2"/>
             <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
           </svg>
           <span>Пароль</span>
         </button>
-        <button class="icon-btn" id="lockBtn" title="Режим редактирования">
-          <svg id="lockIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        </div>
+
+        <button class="icon-btn lock-btn" id="lockBtn" title="Включить режим редактирования">
+          <svg id="lockIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="4" y="11" width="16" height="9" rx="2"/>
-            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            <path id="lockShackle" d="M8 11V7a4 4 0 0 1 8 0v4"/>
           </svg>
           <span id="lockLabel">Заблокировано</span>
         </button>
-        <button class="icon-btn" id="themeBtn" title="Переключить тему">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="5"/>
-            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
-          </svg>
-          <span id="themeLabel">Тема</span>
-        </button>
+
+        <div class="footer-tools">
+          <button class="icon-btn tool-btn" id="themeBtn" title="Переключить тему">
+            <svg class="theme-icon theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+            </svg>
+            <svg class="theme-icon theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5"/>
+              <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+            </svg>
+            <span id="themeLabel">Тёмная</span>
+          </button>
+          <button class="icon-btn tool-btn icon-only" id="sysinfoBtn" title="Сведения о компьютере" aria-label="Сведения о компьютере">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 16v-5"/>
+              <path d="M12 8h.01"/>
+            </svg>
+          </button>
+        </div>
         <div class="version-label" id="versionLabel"></div>
       </div>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <h1 id="groupTitle">—</h1>
+        <h1><span id="groupTitle">—</span><span class="group-title-count" id="groupCount"></span></h1>
         <div class="topbar-actions hidden-locked" id="addButtonBtnWrap">
           <button class="btn-primary" id="addButtonBtn">+ Кнопка</button>
           <button class="btn-secondary" id="deleteGroupBtn">Удалить группу</button>
         </div>
       </header>
+
+      <div class="edit-banner" id="editBanner">
+        <span class="edit-banner-text">Режим редактирования: клик по плитке открывает настройки, плитки и группы можно перетаскивать.</span>
+        <button class="btn-primary" id="editDoneBtn">Готово</button>
+      </div>
 
       <section class="grid" id="buttonGrid"></section>
 
@@ -101,46 +122,79 @@
     <div class="modal modal-wide">
       <h2 id="buttonModalTitle">Новая кнопка</h2>
 
-      <label class="field-label">Название</label>
-      <input type="text" id="btnNameInput" placeholder="Например: Калькулятор" autocomplete="off" />
+      <div class="form-section">
+        <div class="section-title">Основное</div>
 
-      <label class="field-label">Группа</label>
-      <select id="btnGroupSelect"></select>
+        <label class="field-label">Название</label>
+        <input type="text" id="btnNameInput" placeholder="Например: Калькулятор" autocomplete="off" />
 
-      <label class="field-label">Комментарий (описание)</label>
-      <input type="text" id="btnCommentInput" placeholder="Например: Открывает калькулятор" autocomplete="off" />
+        <label class="field-label">Группа</label>
+        <select id="btnGroupSelect"></select>
 
-      <label class="field-label">Иконка (путь к .png / .ico / .svg)</label>
-      <div class="icon-field-row">
-        <input type="text" id="btnIconInput" placeholder="calc.exe" autocomplete="off" />
-        <button type="button" class="btn-secondary" id="btnIconBrowse">Обзор…</button>
+        <label class="field-label">Комментарий (описание)</label>
+        <input type="text" id="btnCommentInput" placeholder="Например: Открывает калькулятор" autocomplete="off" />
+
+        <label class="field-label">Иконка (эмодзи или путь к .png / .ico / .svg)</label>
+        <div class="icon-field-row">
+          <input type="text" id="btnIconInput" placeholder="calc.exe или эмодзи" autocomplete="off" />
+          <button type="button" class="btn-secondary emoji-toggle" id="btnEmojiToggle" title="Выбрать эмодзи">☺</button>
+          <button type="button" class="btn-secondary" id="btnIconBrowse">Обзор…</button>
+        </div>
+        <div class="emoji-picker" id="emojiPicker"></div>
       </div>
 
-      <label class="field-label">Команда / скрипт</label>
-      <textarea id="btnCommandInput" rows="6" spellcheck="false"
-        placeholder="calc.exe&#10;или длинный PowerShell/CMD-скрипт в несколько строк"></textarea>
+      <div class="form-section">
+        <div class="section-title">Запуск</div>
 
-      <div class="command-actions">
-        <button type="button" class="btn-secondary" id="btnBrowseFile">📁 Обзор…</button>
-        <button type="button" class="btn-secondary" id="btnShortcutTemplate">🖱️ Ярлык на рабочем столе…</button>
-      </div>
-      <div class="command-actions">
-        <span class="hint-text">«Обзор» вставит путь к файлу, «Ярлык» — готовый PowerShell-шаблон (заполните путь, имя и иконку).</span>
+        <label class="field-label">Команда / скрипт</label>
+        <textarea id="btnCommandInput" rows="6" spellcheck="false"
+          placeholder="calc.exe&#10;или длинный PowerShell/CMD-скрипт в несколько строк"></textarea>
+
+        <div class="command-actions">
+          <button type="button" class="btn-secondary" id="btnBrowseFile">📁 Обзор…</button>
+          <button type="button" class="btn-secondary" id="btnShortcutTemplate">🖱️ Ярлык на рабочем столе…</button>
+        </div>
+        <div class="command-actions">
+          <span class="hint-text">«Обзор» вставит путь к файлу, «Ярлык» — готовый PowerShell-шаблон (заполните путь, имя и иконку).</span>
+        </div>
+
+        <div class="options-list">
+          <label class="option-row">
+            <input type="checkbox" id="btnConsoleInput" />
+            <span class="option-text">
+              <span class="option-title">Консольное окно</span>
+              <span class="option-hint">остаётся открытым до нажатия Enter</span>
+            </span>
+          </label>
+          <label class="option-row">
+            <input type="checkbox" id="btnPowershellInput" />
+            <span class="option-text">
+              <span class="option-title">PowerShell-скрипт</span>
+              <span class="option-hint">иначе команда выполняется через CMD/BAT</span>
+            </span>
+          </label>
+          <label class="option-row">
+            <input type="checkbox" id="btnAdminInput" />
+            <span class="option-text">
+              <span class="option-title">От имени администратора</span>
+              <span class="option-hint">появится запрос UAC</span>
+            </span>
+          </label>
+          <label class="option-row" id="progressOption">
+            <input type="checkbox" id="btnProgressInput" />
+            <span class="option-text">
+              <span class="option-title">Копировать установщик с прогрессом</span>
+              <span class="option-hint">для .msi / .exe с сетевой шары</span>
+            </span>
+          </label>
+        </div>
       </div>
 
-      <div class="checkbox-group">
-        <label class="checkbox-row">
-          <input type="checkbox" id="btnConsoleInput" />
-          <span>Консольная команда (окно остаётся открытым до нажатия клавиши)</span>
-        </label>
-        <label class="checkbox-row">
-          <input type="checkbox" id="btnPowershellInput" />
-          <span>Выполнять как PowerShell-скрипт (иначе — CMD/BAT)</span>
-        </label>
-        <label class="checkbox-row">
-          <input type="checkbox" id="btnAdminInput" />
-          <span>Запускать от имени администратора (появится запрос UAC)</span>
-        </label>
+      <div class="form-section">
+        <div class="section-title">Предпросмотр плитки</div>
+        <div class="preview-wrap">
+          <div class="tile tile-preview-tile" id="btnTilePreview"></div>
+        </div>
       </div>
 
       <div class="modal-actions">
@@ -206,6 +260,19 @@
       <div class="modal-actions">
         <button class="btn-secondary" id="confirmCancel">Отмена</button>
         <button class="btn-primary" id="confirmOk">Да</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: сведения о компьютере -->
+  <div class="modal-overlay" id="sysinfoModal">
+    <div class="modal modal-wide">
+      <h2>Сведения о компьютере</h2>
+      <div class="sysinfo" id="sysinfoBody"></div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="sysinfoCopy">Копировать</button>
+        <button class="btn-secondary" id="sysinfoRefresh">Обновить</button>
+        <button class="btn-primary" data-close="sysinfoModal">Закрыть</button>
       </div>
     </div>
   </div>
