@@ -2,7 +2,7 @@
 
 Портативный лаунчер для Windows на Tauri 2 (Rust + WebView2): группы кнопок для запуска программ, скриптов и команд. Конфигурация — в `config.json` рядом с `launcher.exe`.
 
-![Главный экран](docs/screenshots/main.png)
+![Главный экран](docs/screenshots/main-screen.png)
 
 ## Возможности
 
@@ -15,7 +15,7 @@
 - Окно «О компьютере»: имя ПК, сетевые интерфейсы, IP/MAC, копирование в буфер.
 - Экспорт/импорт конфигурации; резервная копия сохраняется в `bak\config.json.bak`.
 
-![Редактор кнопки](docs/screenshots/editor.png)
+![Редактор кнопки](docs/screenshots/editor-dialog.png)
 
 ## Сборка
 
